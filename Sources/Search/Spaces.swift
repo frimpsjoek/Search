@@ -1460,6 +1460,7 @@ struct SpaceWash: View {
             case nil:
                 EmptyView()
             }
+            WindowGrain()
         }
     }
 }
@@ -2088,7 +2089,7 @@ private struct SpaceButton: View {
                         TabShortcutNumber(number: number, space: true)
                     } else {
                         Image(systemName: space.symbol)
-                            .font(.system(size: 11, weight: .medium))
+                            .font(.system(size: ArcLook.doorSymbol, weight: .medium))
                     }
                 }
                 // Its colour only while it's the one on screen: the others
@@ -2415,7 +2416,7 @@ private struct SpaceTipLabel: View {
     var body: some View {
         ZStack {
             Text(tip.name)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: ArcLook.doorSymbol, weight: .medium))
                 .foregroundStyle(Palette.ink)
                 .lineLimit(1)
                 .fixedSize()
@@ -2439,6 +2440,28 @@ private struct SpaceTipLabel: View {
         return tip.side == .above ? CGSize(width: slide, height: 0) : CGSize(width: 0, height: slide)
     }
 }
+
+/// Takes the right button (and a control-click) and nothing else, so the
+/// button under it still has every left click: one right click, the menu,
+/// at once on the press, as a Mac's context menus come.
+struct SpaceRightClick: NSViewRepresentable {
+    let act: () -> Void
+    final class Catcher: NSView {
+        var act: () -> Void = {}
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard let event = NSApp.currentEvent else { return nil }
+            let right = event.type == .rightMouseDown || event.type == .rightMouseUp
+                || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+            return right ? super.hitTest(point) : nil
+        }
+        override func rightMouseDown(with event: NSEvent) { act() }
+        override func mouseDown(with event: NSEvent) { act() }
+        override func menu(for event: NSEvent) -> NSMenu? { nil }
+    }
+    func makeNSView(context: Context) -> Catcher { let v = Catcher(); v.act = act; return v }
+    func updateNSView(_ view: Catcher, context: Context) { view.act = act }
+}
+
 
 /// The dot's menu: the spaces, then what can be done to the one on screen.
 @MainActor
@@ -2908,5 +2931,16 @@ struct SpaceFloatRequest {
         guard pending == id else { return false }
         pending = nil
         return true
+    }
+}
+
+/// With ArcLook, answers the press itself, before the click lands: a small
+/// give on the way down, a spring back on release. Without, a plain button.
+struct Pressed: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && ArcLook.on ? 0.88 : 1)
+            .animation(configuration.isPressed ? .easeOut(duration: 0.08) : .spring(response: 0.22, dampingFraction: 0.6),
+                       value: configuration.isPressed)
     }
 }

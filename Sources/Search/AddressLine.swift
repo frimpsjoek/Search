@@ -304,6 +304,10 @@ struct AddressLine: View {
                         .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { middle = $0 }
                         .offset(x: pane ? 0 : toCentre)
                     } else {
+                        // Arc's link before the address (Arc-style sidebar).
+                        if ArcLook.on, tab.isWeb, !address.isEmpty {
+                            CopyLink(browser: browser, tab: tab)
+                        }
                         label
                         Spacer(minLength: 0)
                     }
@@ -431,4 +435,46 @@ private struct ViewAnchor: NSViewRepresentable {
     }
 
     func updateNSView(_ view: NSView, context: Context) { box.view = view }
+}
+
+/// Arc's link before the address: a whole target the line's height, lit
+/// under the pointer, that copies the address in one click (as ⇧⌘C does)
+/// and says "Copied" there, so it reads before the line's own announcement.
+private struct CopyLink: View {
+    let browser: Browser
+    let tab: Tab
+    @State private var copied = false
+    @State private var hovering = false
+    @State private var reset: DispatchWorkItem?
+
+    var body: some View {
+        Button {
+            browser.copyAddress(of: tab)
+            withAnimation(Motion.quick) { copied = true }
+            reset?.cancel()
+            let work = DispatchWorkItem { withAnimation(Motion.quick) { copied = false } }
+            reset = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.4, execute: work)
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: copied ? "checkmark" : "link")
+                    .font(.system(size: 12, weight: .semibold))
+                    .contentTransition(.symbolEffect(.replace))
+                if copied {
+                    Text("Copied").font(.system(size: 11, weight: .semibold))
+                        .transition(.opacity.combined(with: .move(edge: .leading)))
+                }
+            }
+            .foregroundStyle(copied ? Color.green : (hovering ? Palette.ink : Palette.muted))
+            .padding(.horizontal, 6)
+            .frame(minWidth: 26, minHeight: 22)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(hovering || copied ? Palette.ink.opacity(0.1) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
+        .shortcutHelp("Copy Link", "tabs.copyAddress")
+        .accessibilityLabel("Copy Link")
+    }
 }

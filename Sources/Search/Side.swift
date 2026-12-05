@@ -133,8 +133,11 @@ struct SideBar: View {
     /// tabs, as much taller as the rows are (36 for 28), so its icon grows
     /// with it (PinSquare draws everything off its shorter edge). Bigger
     /// pinned squares turned off, roomy rows keep the classic 34 (idea 1484).
-    static func square(roomy: Bool, squares: Bool = true) -> CGFloat { roomy && squares ? 44 : 34 }
-    static let pinGap: CGFloat = 4
+    /// With ArcLook, Arc's: about 46 tall (52 roomy), on 8-point gaps.
+    static func square(roomy: Bool, squares: Bool = true) -> CGFloat {
+        ArcLook.on ? (roomy && squares ? 52 : 46) : (roomy && squares ? 44 : 34)
+    }
+    static var pinGap: CGFloat { ArcLook.on ? 8 : 4 }
 
     private var onRight: Bool { prefs.sidePosition == .right }
     /// Icons only (SideIcons.swift): tiles for rows, a fixed width, the
@@ -521,6 +524,8 @@ struct SideBar: View {
                         .padding(.bottom, SideBar.playerGap)
                         .transition(.opacity)
                 }
+                // Arc's downloads, up over the foot while it is hovered.
+                if !icons && prefs.arcLook { DownloadsShelf(loot: browser.loot, browser: browser) }
                 // One row for each tab playing out of sight, the newest on top.
                 ForEach(browser.players, id: \.id) { tab in
                     if prefs.expandPlayers {
@@ -3030,6 +3035,7 @@ struct SideBar: View {
         SideFoot(browser: browser, prefs: prefs, gauge: browser.gauge, vertical: icons, live: doorsFoot, width: width, bare: bare)
             // One above the other, as tall as it is drawn: the pinned
             // extensions among them aren't counted (stackedDoors).
+            .onHover { if prefs.arcLook { ShelfHover.shared.foot($0) } }
             .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { if icons { stackedFoot = $0 } }
     }
 
@@ -3102,14 +3108,35 @@ private struct SideFoot: View {
                 // Every space side by side: pinned to the foot's first
                 // corner, before the rest and whether they are centred or not.
                 SpreadDoor(browser: browser)
+                if prefs.arcLook {
+                    // The tools first, on a plate of their own, apart from
+                    // the spaces, as Arc keeps its library at the foot's corner.
+                    HStack(spacing: 2) {
+                        // Downloads and bookmarks open in the Library, at the
+                        // column's place, not hung over the page.
+                        Door(icon: "arrow.down.circle", help: "Downloads") { LibraryState.shared.toggle(browser, to: .downloads, transient: true) }
+                        if !prefs.hidesBookmarksDoor {
+                            Door(icon: "bookmark", help: "Bookmarks") { LibraryState.shared.toggle(browser, to: .bookmarks, transient: true) }
+                        }
+                        if !prefs.toolbar { ExtensionSlot(browser: browser, edge: prefs.sidePosition == .right ? .leading : .trailing, room: 0, puzzle: prefs.footPuzzle, live: live && !prefs.extensionsAtTopShown) }
+                        LibraryDoor(browser: browser)
+                    }
+                    .padding(2)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.black.opacity(0.08)))
+                    Rectangle().fill(Palette.hairline).frame(width: 1, height: 18).padding(.horizontal, 3)
+                }
                 HStack(spacing: 2) {
                 if prefs.showsProfileDoor { ProfileBadge(browser: browser) }
                 if browser.showsSpaces && !buttonsShown { SpaceDot(browser: browser) }
-                if !prefs.toolbar { ExtensionSlot(browser: browser, edge: prefs.sidePosition == .right ? .leading : .trailing, room: prefs.extensionsAtAddressShown ? 0 : room, puzzle: prefs.footPuzzle, live: live && !prefs.extensionsAtTopShown, rows: 2) }
-                if !prefs.hidesBookmarksDoor { BookmarkDoor(browser: browser, arrowEdge: prefs.sidePosition == .right ? .leading : .trailing) }
+                if !prefs.arcLook {
+                    if !prefs.toolbar { ExtensionSlot(browser: browser, edge: prefs.sidePosition == .right ? .leading : .trailing, room: prefs.extensionsAtAddressShown ? 0 : room, puzzle: prefs.footPuzzle, live: live && !prefs.extensionsAtTopShown, rows: 2) }
+                    if !prefs.hidesBookmarksDoor { BookmarkDoor(browser: browser, arrowEdge: prefs.sidePosition == .right ? .leading : .trailing) }
+                }
                 if buttonsShown { SpaceButtons(browser: browser, squeezes: true, plus: false, width: width) }
-                // Only while a download is running, and a moment after.
-                FetchDoor(browser: browser, gauge: gauge, arrowEdge: prefs.sidePosition == .right ? .leading : .trailing, live: live)
+                if !prefs.arcLook {
+                    // Only while a download is running, and a moment after.
+                    FetchDoor(browser: browser, gauge: gauge, arrowEdge: prefs.sidePosition == .right ? .leading : .trailing, live: live)
+                }
                 // With a button per space the row is centred under the
                 // column: at one side, a row of spaces read as a toolbar
                 // that had slid off. Otherwise at the side, as it always was.
@@ -3540,10 +3567,10 @@ private struct PinSquare: View, Equatable {
     /// rebuild the square (a press is lost).
     private var meetingFits: Bool { peek == nil && !lettering && shortcutNumbers[tab.id] == nil }
     private var iconSize: CGFloat {
-        guard arc else { return scale * 16 / 34 }
+        guard arc else { return ArcLook.on ? min(18, scale * 17 / 34) : scale * 16 / 34 }
         return bare ? min(scale * 19 / 34, 21) : min(scale / 2, 16)
     }
-    private var tileRadius: CGFloat { arc ? 12 : scale * corner }
+    private var tileRadius: CGFloat { arc ? 12 : ArcLook.cap(scale * corner, 11) }
 
     /// Pinned squares in colour, in the column with titles only (#1867):
     /// the column of icons keeps its usual squares.
@@ -3614,13 +3641,13 @@ private struct PinSquare: View, Equatable {
                                 contrast: prefs.highContrastText)
             } else if nav.loading {
                 // Its page on the way, as a row's ring says.
-                Ring(size: scale * 11 / 34)
+                Ring(size: ArcLook.cap(scale * 11 / 34, 12))
             } else if prefs.glyph == .icons, let icon = tab.icon {
                 Mark(icon: icon, letter: tab.pin ?? "", size: iconSize, dim: dimmed,
                      contrast: prefs.highContrastText, backdrop: true)
             } else {
                 Text(tab.pin ?? "")
-                    .font(.system(size: scale * 12 / 34, weight: .medium))
+                    .font(.system(size: ArcLook.cap(scale * 12 / 34, 13), weight: .medium))
                     .foregroundStyle(pinLetter.opacity(dimmed ? 0.45 : 1))
             }
         }
@@ -3689,7 +3716,7 @@ private struct PinSquare: View, Equatable {
         .overlay(alignment: .topTrailing) {
             // The peek opened from it, while it is up.
             if let page = peek {
-                PeekBadge(page: page, size: scale * 16 / 34)
+                PeekBadge(page: page, size: ArcLook.cap(scale * 16 / 34, 18))
                     .offset(x: scale * 4 / 34, y: -scale * 4 / 34)
             } else {
                 // The camera or the microphone live (CaptureSign.swift).
@@ -3944,7 +3971,7 @@ private struct SideRow: View, Equatable {
     private var rowCorner: CGFloat { isArc ? 10 : 9 }
 
     /// The mark's size, shared by the mark and the ring round it.
-    private var markSize: CGFloat { isArc ? (prefs.roomyTabs ? 18 : 16) : (prefs.roomyTabs ? 17 : 15) }
+    private var markSize: CGFloat { isArc ? (prefs.roomyTabs ? 18 : 16) : (prefs.roomyTabs ? 17 : prefs.arcLook ? 16 : 15) }
 
     var body: some View {
         if compact {
@@ -4505,7 +4532,7 @@ struct Door: View {
             }
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .medium))
+                .font(.system(size: ArcLook.doorSymbol, weight: .medium))
                 // At rest in the ground's own grey, as a tab's title is: the
                 // plain ground's Palette.muted, but black or white let
                 // through, so it stands off whatever it lies on. An opaque
@@ -4513,7 +4540,7 @@ struct Door: View {
                 // ground is whatever is behind the window.
                 .foregroundStyle(on ? Palette.ink : (hovering ? Palette.ink.opacity(0.7) : greys.muted))
                 .offset(x: nudge)
-                .frame(width: 26, height: 26)
+                .frame(width: ArcLook.door, height: ArcLook.door)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)
                         .fill(on ? greys.wash : (hovering ? greys.hover : .clear))

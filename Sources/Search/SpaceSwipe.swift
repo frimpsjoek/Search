@@ -1567,7 +1567,7 @@ final class SwipeGlide: NSObject {
         // barely moved and the key seemed not to have been taken; at the
         // spring's whole pace, the rows whipped off.
         let x0 = Double(from - to)
-        let (w, v0) = Self.spring(x0: x0, speed: speed, snappy: Self.snappy)
+        let (w, v0) = Self.spring(x0: x0, speed: speed, snappy: Self.snappy || ArcLook.on)
         let fade = exp(-w * t)
         var x = (x0 + (v0 + w * x0) * t) * fade
         let v = (v0 - w * (v0 + w * x0) * t) * fade
