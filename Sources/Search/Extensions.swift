@@ -647,8 +647,23 @@ final class Extensions: NSObject, ObservableObject {
             }
             return batch?.homes?[tab.id]
         }
-        return browsers.first { $0.tabs.contains { $0.id == tab.id } }
+        // Outside follow(), WebKit asks the same for every tab of a
+        // tabs.query, and getCurrentTab walks every tab on each request a
+        // page sends: walked each time, a space of a thousand pins held the
+        // window for seconds while pages loaded. Kept until a row changes
+        // or a window comes or goes.
+        let mine = browsers
+        let windows = mine.map(ObjectIdentifier.init)
+        if homesKept?.rows != Browser.rowsChanged || homesKept?.windows != windows {
+            var homes: [Tab.ID: Browser] = [:]
+            for browser in mine { for each in browser.tabs where homes[each.id] == nil { homes[each.id] = browser } }
+            homesKept = (Browser.rowsChanged, windows, homes)
+        }
+        return homesKept?.homes[tab.id]
     }
+
+    /// Which window each tab is in, as of the rows' last change (browser(of:)).
+    private var homesKept: (rows: UInt64, windows: [ObjectIdentifier], homes: [Tab.ID: Browser])?
 
     /// While follow() tells WebKit of a whole row at once, what WebKit asks
     /// back of every tab (its window, its index) looked up rather than
@@ -3179,7 +3194,12 @@ final class ExtensionTab: NSObject, WKWebExtensionTab {
         }
     }
 
-    func webView(for context: WKWebExtensionContext) -> WKWebView? { sealed(context) ? nil : tab?.built }
+    // A tab asleep has no view to give: said before anything is looked up,
+    // as WebKit asks every tab for its view on each request a page sends.
+    func webView(for context: WKWebExtensionContext) -> WKWebView? {
+        guard let view = tab?.built else { return nil }
+        return sealed(context) ? nil : view
+    }
     func title(for context: WKWebExtensionContext) -> String? { hidden(context) ? nil : tab?.title }
     func url(for context: WKWebExtensionContext) -> URL? { sealed(context) ? nil : tab?.address }
     func isLoadingComplete(for context: WKWebExtensionContext) -> Bool { !(tab?.loading ?? false) }

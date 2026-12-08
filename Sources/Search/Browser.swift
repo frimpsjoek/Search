@@ -44,6 +44,7 @@ final class Browser: NSObject, ObservableObject {
     /// what is on screen never disagree.
     @Published private(set) var tabs: [Tab] = [] {
         didSet {
+            Browser.rowsChanged &+= 1
             // What was worked out from the row goes with it (see grouped, active).
             groupedRow = nil
             activeHit = nil
@@ -57,6 +58,10 @@ final class Browser: NSObject, ObservableObject {
             }
         }
     }
+    /// Counts every change to any window's row: what is worked out from the
+    /// rows (Extensions.browser(of:)) is kept until it moves.
+    static var rowsChanged: UInt64 = 0
+
     /// Tabs picked with Command or Shift. The active page remains where it is.
     @Published private(set) var selectedTabIDs: Set<Tab.ID> = []
     private var selectionAnchor: Tab.ID?
