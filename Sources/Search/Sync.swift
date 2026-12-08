@@ -187,6 +187,8 @@ final class Sync: ObservableObject {
     private var timer: Timer?
     private var pending: DispatchWorkItem?
     private var watchers: [String: DispatchSourceFileSystemObject] = [:]
+    /// Scopes whose folder is being opened for watching (watch(_:scope:)).
+    private var opening: Set<String> = []
     private var running = false
     /// Turned on, off or to another folder: a pass still under way when it
     /// changes writes nothing and changes nothing here.
@@ -302,13 +304,6 @@ final class Sync: ObservableObject {
         guard let folder, let root, !running else { return }
         pending?.cancel()
         pending = nil
-        // A folder not there — a disk not plugged in, Dropbox not running —
-        // is no reason to think everything was deleted: nothing happens.
-        var isFolder: ObjCBool = false
-        guard FileManager.default.fileExists(atPath: folder.path, isDirectory: &isFolder), isFolder.boolValue else {
-            problem = "The folder isn\u{2019}t there"
-            return
-        }
         running = true
         let prefs = Shared.prefs
         let profiles = Profiles.shared.list.map(\.id)
@@ -316,6 +311,18 @@ final class Sync: ObservableObject {
         Task { @MainActor [weak self] in
             guard let self else { return }
             defer { self.running = false }
+            // A folder not there — a disk not plugged in, Dropbox not running —
+            // is no reason to think everything was deleted: nothing happens.
+            // Asked off the main thread, as iCloud Drive can take seconds to say.
+            let path = folder.path
+            let there = await Task.detached(priority: .utility) {
+                var isFolder: ObjCBool = false
+                return FileManager.default.fileExists(atPath: path, isDirectory: &isFolder) && isFolder.boolValue
+            }.value
+            guard there else {
+                if self.generation == started { self.problem = "The folder isn\u{2019}t there" }
+                return
+            }
             var seen = Set<String>()
             seen.formUnion(await self.run(scope: "app", in: root, current: { SyncSettings.items(prefs, agreed: $0) }, apply: { live in
                 SyncSettings.apply(live, to: prefs)
@@ -451,10 +458,31 @@ final class Sync: ObservableObject {
     }
 
     /// A file of another Mac arriving or changing: a pass soon.
+    /// The folder is opened off the main thread: in iCloud Drive, opening it
+    /// can wait seconds on the file provider (or fail, interrupted, and be
+    /// tried again at the next pass), and done here it held the window.
     private func watch(_ folder: URL, scope: String) {
-        guard watchers[scope] == nil else { return }
-        let descriptor = open(folder.path, O_EVTONLY)
-        guard descriptor >= 0 else { return }
+        guard watchers[scope] == nil, !opening.contains(scope) else { return }
+        opening.insert(scope)
+        let started = generation
+        Task { @MainActor [weak self] in
+            let descriptor = await Task.detached(priority: .utility) { open(folder.path, O_EVTONLY) }.value
+            guard let self else {
+                if descriptor >= 0 { close(descriptor) }
+                return
+            }
+            self.opening.remove(scope)
+            guard descriptor >= 0 else { return }
+            // Turned off or moved while it opened, or already watched.
+            guard self.generation == started, self.watchers[scope] == nil else {
+                close(descriptor)
+                return
+            }
+            self.watch(descriptor, scope: scope)
+        }
+    }
+
+    private func watch(_ descriptor: Int32, scope: String) {
         let source = DispatchSource.makeFileSystemObjectSource(fileDescriptor: descriptor, eventMask: [.write, .rename, .delete], queue: .main)
         source.setEventHandler { [weak self] in MainActor.assumeIsolated { self?.schedule() } }
         source.setCancelHandler { close(descriptor) }
