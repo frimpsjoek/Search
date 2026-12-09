@@ -1432,12 +1432,18 @@ struct SpaceWash: View {
     @Environment(\.washStrength) private var strength
 
     var body: some View {
-        Group {
-            if let mix {
-                WashCrossfade(mix: mix, look: look) { layer($0, weight: $1) }
-            } else {
-                layer(look)
+        ZStack {
+            Group {
+                if let mix {
+                    WashCrossfade(mix: mix, look: look) { layer($0, weight: $1) }
+                } else {
+                    layer(look)
+                }
             }
+            // Once, over the wash as it ends up: inside each of the
+            // crossfade's two added layers it was drawn twice, and its
+            // overlay blended against nothing came out grey and coarse.
+            WindowGrain()
         }
         .allowsHitTesting(false)
         .animation(Motion.quick, value: look)
@@ -1460,7 +1466,6 @@ struct SpaceWash: View {
             case nil:
                 EmptyView()
             }
-            WindowGrain()
         }
     }
 }
