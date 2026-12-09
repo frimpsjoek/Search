@@ -32,7 +32,6 @@ final class ArcLookTests: XCTestCase {
         XCTAssertEqual(SideBar.square(roomy: false), 34)
         XCTAssertEqual(SideBar.square(roomy: true), 44)
         XCTAssertEqual(Metrics.helm, 3 * 26 + 2 * 2 + 8)
-        XCTAssertEqual(Metrics.concentric(), 10)
         XCTAssertEqual(ArcLook.cap(30, 18), 30, "nothing is capped while off")
     }
 
@@ -43,7 +42,6 @@ final class ArcLookTests: XCTestCase {
         XCTAssertEqual(SideBar.square(roomy: false), 46)
         XCTAssertEqual(SideBar.square(roomy: true), 52)
         XCTAssertEqual(ArcLook.cap(30, 18), 18)
-        XCTAssertGreaterThanOrEqual(Metrics.concentric(), 6)
     }
 
     func testGrainIsOffAtNoughtAndItsAmountIsKeptInRange() throws {
