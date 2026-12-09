@@ -63,6 +63,8 @@ struct LibraryView: View {
     @ObservedObject private var state = LibraryState.shared
     @State private var hunt = ""
     @State private var folderFiles: [LibraryFile] = []
+    /// The bookmark folders open in the Library's outline.
+    @State private var openFolders: Set<Bookmark.ID> = []
 
     static let width: CGFloat = 440
 
@@ -171,11 +173,7 @@ struct LibraryView: View {
         switch state.place {
         case .media: media
         case .downloads: downloads
-        case .bookmarks:
-            // The bookmarks' own list, inside the Library rather than hung
-            // off the button over the page.
-            BookmarksDropdown(browser: browser, bookmarks: browser.bookmarks)
-                .frame(maxWidth: .infinity, alignment: .leading)
+        case .bookmarks: bookmarks
         case .spaces: spaces
         case .archive: archived
         }
@@ -202,6 +200,55 @@ struct LibraryView: View {
                 ForEach(items) { file in FileRow(file: file, ink: ink, quiet: quiet, bold: bold) }
             }
         }
+    }
+
+    /// The bookmarks laid in the Library itself, as Media and Downloads
+    /// are: the folders as an outline the width of the panel, and while
+    /// searching every bookmark that matches, flat. Not the bookmark
+    /// button's dark pop-up, fixed width and height, over the Library.
+    @ViewBuilder
+    private var bookmarks: some View {
+        let marks = browser.bookmarks
+        if marks.isEmpty {
+            empty("No bookmarks yet")
+        } else if hunt.isEmpty {
+            BookmarkOutline(bookmarks: marks, expanded: $openFolders, browser: browser) { url in
+                browser.pickBookmark(url)
+                state.close()
+            } openInNewTab: { url in
+                browser.pickBookmark(url, inNewTab: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            manageBookmarks
+        } else {
+            let hits = Self.leaves(marks.roots).filter { matches($0.title) || matches($0.url ?? "") }
+            LazyVStack(alignment: .leading, spacing: 2) {
+                if hits.isEmpty { empty("No bookmarks match") }
+                ForEach(hits.prefix(300)) { mark in
+                    if let url = mark.url.flatMap(URL.init(string:)) {
+                        BookmarkHitRow(title: mark.title.isEmpty ? url.host ?? url.absoluteString : mark.title,
+                                       url: url, ink: ink, quiet: quiet, bold: bold) {
+                            browser.pickBookmark(url)
+                            state.close()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var manageBookmarks: some View {
+        Button { browser.bookmarking = true; state.close() } label: {
+            Text("Manage Bookmarks…").font(.system(size: 12.5, weight: .medium)).foregroundStyle(quiet)
+                .padding(.horizontal, 8).padding(.vertical, 8).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 6)
+    }
+
+    /// Every bookmark under `nodes`, folders left out.
+    static func leaves(_ nodes: [Bookmark]) -> [Bookmark] {
+        nodes.flatMap { $0.isFolder ? leaves($0.children ?? []) : [$0] }
     }
 
     private var spaces: some View {
@@ -423,6 +470,38 @@ private struct FileRow: View {
                 .background(Circle().fill(bold ? Color.white.opacity(0.22) : Palette.ink.opacity(0.08)))
         }
         .buttonStyle(.plain).help(help)
+    }
+}
+
+private struct BookmarkHitRow: View {
+    let title: String
+    let url: URL
+    let ink: Color
+    let quiet: Color
+    let bold: Bool
+    let act: () -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Group {
+                if let icon = Favicons.shared.cached(for: url) { Image(nsImage: icon).resizable() }
+                else { Image(systemName: "bookmark").resizable().scaledToFit().foregroundStyle(quiet) }
+            }
+            .frame(width: 16, height: 16)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.system(size: 13, weight: .medium)).foregroundStyle(ink).lineLimit(1)
+                Text(url.host ?? url.absoluteString).font(.system(size: 11)).foregroundStyle(quiet).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous)
+            .fill(hovering ? (bold ? Color.white.opacity(0.22) : Palette.ink.opacity(0.06)) : .clear))
+        .contentShape(Rectangle())
+        .onTapGesture(perform: act)
+        .onHover { hovering = $0 }
+        .animation(Motion.quick, value: hovering)
     }
 }
 
