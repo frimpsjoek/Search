@@ -50,6 +50,8 @@ final class FollowFileTests: XCTestCase {
             // The column turned by ⌘S rather than chosen, undone when the
             // switch goes off (#1882).
             "iconsTurnedByFold",
+            // Arc extras (ArcLook).
+            "arcLook",
             // The bookmarks bar at the top of the sidebar (#1390).
             "bookmarksInSidebar",
             // A sidebar bookmark goes to its open tab (#2764).
