@@ -1919,7 +1919,11 @@ struct SettingsPanel: View {
         case .none:
             Pill(updater.checking ? "Checking…" : "Check now") {
                 updater.check { found in
-                    if found == nil { browser.announce("This is the latest one") }
+                    if let found {
+                        if !Updater.takesUpdates { browser.announce(Updater.ownBuildLine(found)) }
+                    } else {
+                        browser.announce("This is the latest one")
+                    }
                 }
             }
             .disabled(updater.checking)

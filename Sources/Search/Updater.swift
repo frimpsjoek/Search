@@ -82,6 +82,14 @@ final class Updater: ObservableObject {
         }
     }
 
+    /// Whether Office Commun's updates are for this build. One somebody signed
+    /// themselves can't take them (see Swap.verify), and was offered the disk
+    /// image instead, which would put theirs in its place, and what they
+    /// added with it. A test run has a feed of its own.
+    static let takesUpdates = Store.testing || takesUpdates(team: Swap.teamID(of: Swap.target))
+
+    nonisolated static func takesUpdates(team: String?) -> Bool { team == Updater.team }
+
     /// How far along the newer build is, when there is one.
     enum Stage: Equatable {
         /// None known, or this is the latest.
@@ -172,8 +180,14 @@ final class Updater: ObservableObject {
         check(byHand: true) { [weak self] found in
             guard let self else { return }
             if found == nil { self.say?("Search is up to date"); return }
+            if let found, !Updater.takesUpdates { self.say?(Updater.ownBuildLine(found)); return }
             // The waiting branch or `take` announces the next state afterward.
         }
+    }
+
+    /// What a build of one's own says of a newer release.
+    static func ownBuildLine(_ next: Release) -> String {
+        "Search \(next.version) is out — this is a build of your own, so bring it in from the source"
     }
 
     /// Now, because somebody asked. `done` gets the newer build the feed
@@ -191,6 +205,11 @@ final class Updater: ObservableObject {
             guard let found, found.build > Updater.build, found.runsHere else {
                 stage = Updater.nothingNewer(after: stage)
                 done(nil)
+                return
+            }
+            guard Updater.takesUpdates else {
+                stage = .none
+                done(found)
                 return
             }
             done(found)
@@ -725,7 +744,7 @@ private enum Swap {
 
     /// The team that signed a bundle, as the system reads it — nil for an
     /// ad-hoc signature, or none.
-    private static func teamID(of bundle: URL) -> String? {
+    static func teamID(of bundle: URL) -> String? {
         var code: SecStaticCode?
         guard SecStaticCodeCreateWithPath(bundle as CFURL, [], &code) == errSecSuccess, let code else {
             return nil

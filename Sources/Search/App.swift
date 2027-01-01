@@ -11,6 +11,7 @@ import Combine
 enum Start {
     static func main() {
         if #available(macOS 15.4, *) { AppleKeeper.runIfAsked() }
+        OneCopy.claimOrHandOver()
         SearchApp.main()
     }
 }
