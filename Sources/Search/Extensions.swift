@@ -601,11 +601,14 @@ final class Extensions: NSObject, ObservableObject {
 
     /// Each extension's view of a row, from what WebKit has told it: a move's
     /// old index counts only the tabs that extension knew of.
-    private func visibleOrders(_ order: [Tab.ID]) -> [String: [Tab.ID]] {
-        contexts.mapValues { context in
-            let open = context.openTabs
-            return order.filter { id in adapters[id].map { open.contains($0) } ?? false }
-        }
+    private func visibleOrders(_ order: [Tab.ID],
+                               open: [(WKWebExtensionContext, Set<AnyHashable>)]) -> [String: [Tab.ID]] {
+        let told = order.map { ($0, adapters[$0]) }
+        return Dictionary(open.map { context, tabs in
+            (context.uniqueIdentifier, told.compactMap { id, adapter in
+                adapter.map { tabs.contains($0) } == true ? id : nil
+            })
+        }) { first, _ in first }
     }
 
     /// The tab at `index` of the window an extension sees with this frame —
@@ -637,58 +640,58 @@ final class Extensions: NSObject, ObservableObject {
         return same.count == 1 ? same[0] : nil
     }
 
-    /// The window a tab is in, when it is in one's row.
+    /// The window a tab is in, when it is in one's row. WebKit asks this, and
+    /// the tab's index, of every tab on each tabs.query an extension makes,
+    /// each switch of tab or space and each window opened. Looked for along
+    /// the rows each time, a thousand tabs were a million steps an answer,
+    /// and a few extensions asking held the window for seconds. So it is
+    /// looked up, in tables kept until a row changes or a window comes or goes.
     func browser(of tab: Tab) -> Browser? {
-        if batch != nil {
-            if batch?.homes == nil {
-                var homes: [Tab.ID: Browser] = [:]
-                for browser in browsers { for each in browser.tabs where homes[each.id] == nil { homes[each.id] = browser } }
-                batch?.homes = homes
-            }
-            return batch?.homes?[tab.id]
+        forgetPlacesIfMoved()
+        if homes == nil {
+            var found: [Tab.ID: Browser] = [:]
+            for browser in browsers { for each in browser.tabs where found[each.id] == nil { found[each.id] = browser } }
+            homes = found
         }
-        // Outside follow(), WebKit asks the same for every tab of a
-        // tabs.query, and getCurrentTab walks every tab on each request a
-        // page sends: walked each time, a space of a thousand pins held the
-        // window for seconds while pages loaded. Kept until a row changes
-        // or a window comes or goes.
-        let mine = browsers
-        let windows = mine.map(ObjectIdentifier.init)
-        if homesKept?.rows != Browser.rowsChanged || homesKept?.windows != windows {
-            var homes: [Tab.ID: Browser] = [:]
-            for browser in mine { for each in browser.tabs where homes[each.id] == nil { homes[each.id] = browser } }
-            homesKept = (Browser.rowsChanged, windows, homes)
-        }
-        return homesKept?.homes[tab.id]
+        return homes?[tab.id]
     }
 
-    /// Which window each tab is in, as of the rows' last change (browser(of:)).
-    private var homesKept: (rows: UInt64, windows: [ObjectIdentifier], homes: [Tab.ID: Browser])?
+    private var homes: [Tab.ID: Browser]?
+    /// Each window's row as each extension sees it, by extension and window.
+    private var places: [ObjectIdentifier: [ObjectIdentifier: [Tab.ID: Int]]] = [:]
+    /// Browser.rowsChanged and Browsers.changed as the tables were made.
+    private var placesAsOf: (rows: UInt64, windows: UInt64) = (0, 0)
+    private var placesLetGoSoon = false
 
-    /// While follow() tells WebKit of a whole row at once, what WebKit asks
-    /// back of every tab (its window, its index) looked up rather than
-    /// found by walking every row. Walked each time, a space of a thousand
-    /// pins was asked about a million times over and the window hung for
-    /// seconds on the switch. Nothing moves a tab while it runs.
-    private struct Batch {
-        var homes: [Tab.ID: Browser]?
-        var places: [ObjectIdentifier: [String: [Tab.ID: Int]]] = [:]
+    private func forgetPlacesIfMoved() {
+        let now = (rows: Browser.rowsChanged, windows: Browsers.changed)
+        guard placesAsOf != now else { return }
+        placesAsOf = now
+        homes = nil
+        places = [:]
     }
-    private var batch: Batch?
 
     /// The tab's place among those an extension sees in its window.
     func visibleIndex(of tab: Tab, in browser: Browser, for context: WKWebExtensionContext) -> Int {
-        guard batch != nil else {
-            return visibleTabs(of: browser, for: context).firstIndex { $0.id == tab.id } ?? NSNotFound
+        forgetPlacesIfMoved()
+        let extensionKey = ObjectIdentifier(context), window = ObjectIdentifier(browser)
+        if let known = places[extensionKey]?[window] { return known[tab.id] ?? NSNotFound }
+        var made: [Tab.ID: Int] = [:]
+        for (index, each) in visibleTabs(of: browser, for: context).enumerated() where made[each.id] == nil {
+            made[each.id] = index
         }
-        let window = ObjectIdentifier(browser), name = context.uniqueIdentifier
-        if let places = batch?.places[window]?[name] { return places[tab.id] ?? NSNotFound }
-        var places: [Tab.ID: Int] = [:]
-        for (index, each) in visibleTabs(of: browser, for: context).enumerated() where places[each.id] == nil {
-            places[each.id] = index
+        places[extensionKey, default: [:]][window] = made
+        // What an extension sees also hangs on whether it may see private
+        // tabs, which no count follows: kept for this turn of the run loop
+        // alone, which a whole answer is given in.
+        if !placesLetGoSoon {
+            placesLetGoSoon = true
+            DispatchQueue.main.async { [weak self] in
+                self?.placesLetGoSoon = false
+                self?.places = [:]
+            }
         }
-        batch?.places[window, default: [:]][name] = places
-        return places[tab.id] ?? NSNotFound
+        return made[tab.id] ?? NSNotFound
     }
 
     func activeAdapter(for context: WKWebExtensionContext) -> ExtensionTab? {
@@ -764,24 +767,24 @@ final class Extensions: NSObject, ObservableObject {
     }
 
     private func follow(_ tabs: [Tab], in browser: Browser) {
-        let outer = batch == nil
-        if outer { batch = Batch() }
-        defer { if outer { batch = nil } }
         let key = ObjectIdentifier(browser)
         let order = orders[key] ?? []
-        let oldOrders = visibleOrders(order)
         let now = tabs.filter(seen)
         let ids = now.map(\.id)
+        // A row put back as it was is news to nobody.
+        guard ids != order else { groupWatch.changed(); return }
         let kept = Set(ids)
         let gone = order.filter { !kept.contains($0) }
         // Each extension's open tabs, asked of WebKit once: it builds the
         // set afresh on every ask, and asked per tab gone, a thousand tabs
         // leaving with a space cost a thousand sets each.
         let openBefore = contexts.values.map { ($0, $0.openTabs) }
+        let oldOrders = visibleOrders(order, open: openBefore)
+        let elsewhere = gone.isEmpty ? [] : Set(browsers.lazy.filter { $0 !== browser }.flatMap { $0.tabs.map(\.id) })
         for id in gone {
             // Moved to another window rather than closed: that window says
             // so when it takes it (see below).
-            if browsers.contains(where: { $0 !== browser && $0.tabs.contains { $0.id == id } }) {
+            if elsewhere.contains(id) {
                 inTransit[id] = (key, oldOrders)
                 continue
             }
@@ -809,6 +812,7 @@ final class Extensions: NSObject, ObservableObject {
             leftSite(id, to: nil)
         }
         let before = Set(order)
+        let inOthers = orders.filter { $0.key != key }.mapValues(Set.init)
         for tab in now where !before.contains(tab.id) {
             // Kept from a peek or a small window: extensions hear of it as a
             // new tab in this window, as of any link opened into the row. The
@@ -821,8 +825,8 @@ final class Extensions: NSObject, ObservableObject {
                 watching[tab.id] = nil
             }
             let from = inTransit.removeValue(forKey: tab.id)
-                ?? orders.first(where: { $0.key != key && $0.value.contains(tab.id) })
-                    .map { ($0.key, visibleOrders($0.value)) }
+                ?? inOthers.first(where: { $0.value.contains(tab.id) })
+                    .map { ($0.key, visibleOrders(orders[$0.key] ?? [], open: contexts.values.map { ($0, $0.openTabs) })) }
             if let from, let other = windows[from.0] {
                 // From another window: a move between windows, as WebKit has it.
                 for context in contexts.values where seen(tab, for: context) {
@@ -846,8 +850,12 @@ final class Extensions: NSObject, ObservableObject {
             let stayed = oldOrder.filter(present.contains)
             let current = visibleTabs(of: browser, for: context).map(\.id)
             let kept = Set(stayed)
-            for (id, now) in zip(stayed, current.filter(kept.contains)) where id != now {
-                if let adapter = adapters[id], let oldIndex = oldOrder.firstIndex(of: id), current.firstIndex(of: id) != oldIndex {
+            let moved = zip(stayed, current.filter(kept.contains)).filter { $0 != $1 }.map(\.0)
+            guard !moved.isEmpty else { continue }
+            let oldPlaces = Dictionary(zip(oldOrder, oldOrder.indices)) { first, _ in first }
+            let places = Dictionary(zip(current, current.indices)) { first, _ in first }
+            for id in moved {
+                if let adapter = adapters[id], let oldIndex = oldPlaces[id], places[id] != oldIndex {
                     context.didMoveTab(adapter, from: oldIndex, in: window(of: browser))
                 }
             }
@@ -923,10 +931,6 @@ final class Extensions: NSObject, ObservableObject {
 
     private func activated(from old: Tab.ID?, to new: Tab.ID?, in browser: Browser) {
         guard let new, let tab = browser.tabs.first(where: { $0.id == new }), seen(tab) else { return }
-        // WebKit asks every open tab whether it is the one in front now.
-        let outer = batch == nil
-        if outer { batch = Batch() }
-        defer { if outer { batch = nil } }
         let previous = old.flatMap { id in browser.tabs.first(where: { $0.id == id }) }
         for context in contexts.values where seen(tab, for: context) {
             let visiblePrevious = previous.flatMap { seen($0, for: context) ? adapter(for: $0) : nil }

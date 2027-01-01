@@ -48,10 +48,23 @@ final class ExtensionManyTabsLookupTests: XCTestCase {
         print("ExtensionManyTabsLookup: \(count) tabs x 10 passes took \(Int(took * 1000)) ms")
         XCTAssertLessThan(took, 0.1, "every tab asked of a thousand, ten times over")
 
+        // And its place in the row, as every tabs.query asks of each. Walked
+        // along the row each time, this alone took most of a second.
+        let placesStart = Date()
+        for _ in 0..<10 {
+            for (index, adapter) in adapters.enumerated() {
+                XCTAssertEqual(adapter.indexInWindow(for: context), index)
+            }
+        }
+        let placesTook = Date().timeIntervalSince(placesStart)
+        print("ExtensionManyTabsLookup: places took \(Int(placesTook * 1000)) ms")
+        XCTAssertLessThan(placesTook, 0.3, "every tab asked its place, ten times over")
+
         // Still right after the row changes: a closed tab is in no window.
         let gone = browser.tabs[5]
         browser.close(gone)
         XCTAssertNil(Extensions.shared.browser(of: gone))
         XCTAssertTrue(Extensions.shared.browser(of: browser.tabs[6]) === browser)
+        XCTAssertEqual(Extensions.shared.adapter(for: browser.tabs[6]).indexInWindow(for: context), 6, "a place moved up")
     }
 }

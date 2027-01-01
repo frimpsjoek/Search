@@ -5546,6 +5546,18 @@ enum ExtensionShims {
         if (part && part.rest && taken && taken.has(part.frame.id)) return [rule];
         return part ? [part.rest, part.frame].filter(Boolean) : [rule];
       };
+      const canonical = (v) => Array.isArray(v) ? v.map(canonical) : v && typeof v === "object"
+        ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, canonical(v[k])])) : v;
+      const alike = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
+      // An update that would leave the rules as they are: each one it takes
+      // away is given back the same, or isn't there.
+      const leavesAlone = (options, all) => {
+        const adds = (options && options.addRules) || [], removes = (options && options.removeRuleIds) || [];
+        if (!Array.isArray(adds) || !Array.isArray(removes)) return false;
+        const have = new Map(all.map((r) => [r.id, r])), gone = new Set(removes), back = new Map(adds.map((r) => [r && r.id, r]));
+        return back.size === adds.length && adds.every((r) => r && gone.has(r.id) && have.has(r.id) && alike(have.get(r.id), r))
+          && removes.every((id) => back.has(id) || !have.has(id));
+      };
       const rawGet = {}, rawUpdate = {};
       for (const [get, name] of [["getSessionRules", "updateSessionRules"], ["getDynamicRules", "updateDynamicRules"]]) {
         if (!dnr || typeof dnr[get] !== "function") continue;
@@ -5603,7 +5615,13 @@ enum ExtensionShims {
       }
       if (dnr) for (const name of ["updateSessionRules", "updateDynamicRules"]) {
         if (typeof dnr[name] !== "function") continue;
-        const original = dnr[name].bind(dnr);
+        const plain = dnr[name].bind(dnr);
+        // "I don't care about cookies" gives its same dynamic rules again
+        // each time its worker starts, every few pages. WebKit wrote each
+        // one to disk anew: 8.6 GB in a day. Given again unchanged, they
+        // are left as they are.
+        const original = name !== "updateDynamicRules" || !rawGet[name] ? plain
+          : async (options) => leavesAlone(options, await rawGet[name]().catch(() => [])) ? undefined : plain(options);
         rawUpdate[name] = original;
         put(dnr, name, (options = {}, callback) => {
           const given = options;
@@ -5783,9 +5801,6 @@ enum ExtensionShims {
           return patterns.map((regexFilter, k) => ({ ...one, id: keptBase + r.id * keptStride + k,
             ...(regexFilter === undefined ? {} : { condition: { ...c, regexFilter } }) }));
         };
-        const canonical = (v) => Array.isArray(v) ? v.map(canonical) : v && typeof v === "object"
-          ? Object.fromEntries(Object.keys(v).sort().filter((k) => v[k] !== undefined).map((k) => [k, canonical(v[k])])) : v;
-        const alike = (a, b) => JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
         // What is kept, by kept id, as WebKit hands it back (unchanged: it
         // gives rules back exactly as they were given).
         const keptNow = () => rawGet.updateDynamicRules().then((all) => new Map(all.filter((r) => isKept(r.id)).map((r) => [r.id, r])));

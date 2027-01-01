@@ -307,7 +307,10 @@ final class SceneSlot: WindowSlot {
 enum Browsers {
     /// Every window's browser, oldest first. The first is the one whose tabs
     /// the session files hold.
-    private(set) static var all: [Browser] = []
+    private(set) static var all: [Browser] = [] { didSet { changed &+= 1 } }
+    /// Counts every window that came or went, as Browser.rowsChanged does the
+    /// rows.
+    private(set) static var changed: UInt64 = 0
     /// The window around each browser that isn't the scene's: kept, since
     /// AppKit only lends it.
     private static var frames: [ObjectIdentifier: NSWindow] = [:]
